@@ -1,0 +1,37 @@
+<div class="layout layout--col layout--top week-layout">
+  <div class="week-header">
+    <span class="title title--small lg:title--base">{{ week_label }}</span>
+    <span class="label label--small">{{ heading }} · {{ timezone }}</span>
+  </div>
+
+  <div class="week-grid">
+    {% for day in days %}
+      <div class="week-day{% if day.is_today %} week-day--today{% endif %}">
+        <div class="week-day__head">
+          <span class="label label--small label--underline">{{ day.weekday }}</span>
+          <span class="week-day__num">{{ day.day_number }}</span>
+        </div>
+
+        {% if day.empty %}
+          <span class="week-empty">—</span>
+        {% else %}
+          {% for event in day.events %}
+            <div class="week-event{% if event.all_day %} week-event--allday{% endif %}">
+              <span class="week-event__time">{{ event.time }}</span>
+              <span class="week-event__title">{{ event.title }}</span>
+            </div>
+          {% endfor %}
+          {% if day.more_count > 0 %}
+            <span class="week-more">+{{ day.more_count }} more</span>
+          {% endif %}
+        {% endif %}
+      </div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="title_bar">
+  <img class="image image--adaptive" src="https://trmnl.com/images/plugins/trmnl--render.svg" />
+  <span class="title">Calendar</span>
+  <span class="instance">{{ updated_at }}</span>
+</div>

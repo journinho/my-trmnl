@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+preview/out/
+preview/live-payload.json
+preview/live-events.json
+*.png
+!docs/**
