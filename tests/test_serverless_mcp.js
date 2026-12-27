@@ -120,6 +120,21 @@ async function testHttpErrorDoesNotEchoKey() {
   });
 }
 
+async function testOldApiKeyFieldMakesNoRequest() {
+  let calls = 0;
+  const screen = await run({
+    fetch: async () => {
+      calls += 1;
+      throw new Error("network request should not run");
+    },
+    trmnl: { plugin_settings: { custom_fields_values: { composio_api_key: "legacy-platform-key" } } },
+  });
+  assert.equal(calls, 0);
+  assert.equal(screen.week_label, "Add Composio key");
+  assert.equal(screen.updated_at, "Missing key");
+  assert.equal(screen.has_events, false);
+}
+
 async function testRunUsesMockedWeek() {
   const fetchImpl = async (_url, options) => {
     const payload = JSON.parse(options.body);
@@ -161,6 +176,7 @@ function testSseAndRedact() {
   await testInitializeAndList();
   await testHolidayFailureKeepsPrimary();
   await testHttpErrorDoesNotEchoKey();
+  await testOldApiKeyFieldMakesNoRequest();
   await testRunUsesMockedWeek();
   console.log("ok");
 })().catch((err) => {

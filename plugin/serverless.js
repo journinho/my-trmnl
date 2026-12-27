@@ -411,7 +411,7 @@ function shape(events, holidays, now) {
 }
 
 async function run(input) {
-  const consumerKey = field(input, "composio_consumer_key") || field(input, "composio_api_key");
+  const consumerKey = field(input, "composio_consumer_key");
   if (!consumerKey) {
     return {
       timezone: TZ,
