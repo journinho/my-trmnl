@@ -1,0 +1,8 @@
+strategy: polling
+polling_verb: get
+polling_url: https://trmnl.com/custom_plugin_example_data.json
+custom_fields:
+  - keyname: composio_consumer_key
+    field_type: password
+    name: Composio For You consumer key
+    description: Consumer key from Composio Connect. Used only by the plugin Serverless script as the x-consumer-api-key header.

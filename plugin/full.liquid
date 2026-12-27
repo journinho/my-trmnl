@@ -1,0 +1,61 @@
+<div class="layout layout--col layout--top cal">
+  <div class="cal-head">
+    <span class="title title--small">{{ week_label }}</span>
+    <span class="label label--small">{{ heading }} · {{ timezone }}</span>
+  </div>
+
+  <div class="cal-days">
+    <div class="cal-gutter"></div>
+    <div class="cal-dayheads">
+      {% for day in days %}
+        <div class="cal-dayhead{% if day.is_today %} is-today{% endif %}">
+          <span class="cal-dow">{{ day.weekday }}</span>
+          <span class="cal-dom">{{ day.day_number }}</span>
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="cal-allday" style="--lanes: {{ all_day_lanes }}">
+    <div class="cal-gutter cal-gutter--label">all-day</div>
+    <div class="cal-allday-grid">
+      {% for bar in all_day %}
+        <div class="cal-bar{% if bar.holiday %} cal-bar--holiday{% endif %}" style="grid-column: {{ bar.start_col }} / span {{ bar.span }}; grid-row: {{ bar.lane }}">
+          {{ bar.title }}
+        </div>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div class="cal-body">
+    <div class="cal-times">
+      {% for hour in hours %}
+        <span class="cal-time" style="top: {{ hour.top }}%">{{ hour.label }}</span>
+      {% endfor %}
+    </div>
+    <div class="cal-cols">
+      {% for day in days %}
+        <div class="cal-col{% if day.is_today %} is-today{% endif %}">
+          {% for hour in hours %}
+            <div class="cal-line" style="top: {{ hour.top }}%"></div>
+          {% endfor %}
+          {% for event in day.events %}
+            <div class="cal-event" style="top: {{ event.top }}%; height: {{ event.height }}%; left: {{ event.left }}%; width: {{ event.width }}%">
+              <span class="cal-event__title">{{ event.title }}</span>
+              <span class="cal-event__time">{{ event.time }}</span>
+            </div>
+          {% endfor %}
+        </div>
+      {% endfor %}
+      {% if now_top %}
+        <div class="cal-now" style="top: {{ now_top }}%"></div>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<div class="title_bar">
+  <img class="image image--adaptive" src="https://trmnl.com/images/plugins/trmnl--render.svg" />
+  <span class="title">Calendar</span>
+  <span class="instance">{{ updated_at }}</span>
+</div>
