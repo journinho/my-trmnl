@@ -12,7 +12,7 @@ from transform import shape_payload  # noqa: E402
 
 
 class TransformTests(unittest.TestCase):
-    def test_builds_a_sunday_week_grid(self) -> None:
+    def test_builds_a_monday_week_grid(self) -> None:
         fixture = json.loads((ROOT / "fixtures" / "sample_events.json").read_text())
         now = datetime(2026, 12, 28, 8, 0, tzinfo=ZoneInfo("Europe/Brussels"))
         payload = shape_payload(
@@ -22,16 +22,25 @@ class TransformTests(unittest.TestCase):
             now=now,
         )
         self.assertEqual(len(payload["days"]), 7)
-        self.assertEqual(payload["days"][0]["weekday"], "SUN")
-        self.assertEqual(payload["days"][1]["day_number"], "28")
-        self.assertTrue(payload["days"][1]["is_today"])
-        monday_titles = [event["title"] for event in payload["days"][1]["events"]]
+        self.assertEqual(payload["days"][0]["weekday"], "MON")
+        self.assertEqual(payload["days"][0]["day_number"], "28")
+        self.assertTrue(payload["days"][0]["is_today"])
+        monday_titles = [event["title"] for event in payload["days"][0]["events"]]
         self.assertEqual(monday_titles, ["Team standup", "Design review"])
-        self.assertEqual(payload["days"][1]["events"][0]["time"], "09:30")
+        self.assertEqual(payload["days"][0]["events"][0]["time"], "09:30")
         self.assertTrue(any(bar["title"] == "All-day offsite" for bar in payload["all_day"]))
         self.assertTrue(any(bar["title"] == "Public holiday" and bar["holiday"] for bar in payload["all_day"]))
-        self.assertEqual(payload["heading"], "27 Dec – 2 Jan")
+        self.assertEqual(payload["heading"], "28 Dec – 3 Jan")
         self.assertTrue(payload["has_events"])
+
+    def test_sunday_belongs_to_the_week_that_started_monday(self) -> None:
+        now = datetime(2026, 12, 27, 8, 0, tzinfo=ZoneInfo("Europe/Brussels"))
+        payload = shape_payload([], now=now)
+        self.assertEqual(payload["days"][0]["weekday"], "MON")
+        self.assertEqual(payload["days"][0]["day_number"], "21")
+        self.assertEqual(payload["days"][6]["weekday"], "SUN")
+        self.assertEqual(payload["days"][6]["day_number"], "27")
+        self.assertTrue(payload["days"][6]["is_today"])
 
     def test_skips_declined_events(self) -> None:
         now = datetime(2026, 12, 28, 8, 0, tzinfo=ZoneInfo("Europe/Brussels"))
@@ -47,7 +56,7 @@ class TransformTests(unittest.TestCase):
             ],
             now=now,
         )
-        self.assertTrue(payload["days"][1]["empty"])
+        self.assertEqual(payload["days"][0]["events"], [])
         self.assertEqual(len(payload["days"]), 7)
 
     def test_places_overlapping_events_side_by_side(self) -> None:
@@ -69,7 +78,7 @@ class TransformTests(unittest.TestCase):
             ],
             now=now,
         )
-        events = payload["days"][1]["events"]
+        events = payload["days"][0]["events"]
         self.assertEqual(len(events), 2)
         self.assertEqual({event["width"] for event in events}, {"48.50"})
 

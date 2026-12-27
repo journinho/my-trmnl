@@ -1,0 +1,18 @@
+strategy: polling
+polling_verb: get
+polling_url: https://trmnl.com/custom_plugin_example_data.json
+custom_fields:
+  - keyname: composio_api_key
+    field_type: password
+    name: Composio API key
+    description: Project API key from the Composio dashboard. Used only by the plugin Serverless script.
+  - keyname: composio_connected_account_id
+    field_type: string
+    name: Composio connected account ID
+    description: Optional. Needed only if more than one Google Calendar account is connected.
+    optional: true
+  - keyname: composio_user_id
+    field_type: string
+    name: Composio user ID
+    description: Optional. Needed only if the Composio project uses more than one user.
+    optional: true

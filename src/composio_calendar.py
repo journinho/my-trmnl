@@ -73,8 +73,8 @@ def _window(now: datetime, days: int, timezone_name: str) -> tuple[str, str]:
     tz = ZoneInfo(timezone_name)
     local_now = now.astimezone(tz)
     today = local_now.date()
-    sunday = today - timedelta(days=(today.weekday() + 1) % 7)
-    start = datetime(sunday.year, sunday.month, sunday.day, tzinfo=tz)
+    monday = today - timedelta(days=today.weekday())
+    start = datetime(monday.year, monday.month, monday.day, tzinfo=tz)
     end = start + timedelta(days=days)
     return start.isoformat(), end.isoformat()
 

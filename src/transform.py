@@ -1,4 +1,4 @@
-"""Shape Google Calendar events into a Sunday-start week grid for TRMNL."""
+"""Shape Google Calendar events into a Monday-start week grid for TRMNL."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ GRID_END_HOUR = 20
 MAX_ALL_DAY_LANES = 3
 
 
-def week_start_sunday(day: date) -> date:
-    return day - timedelta(days=(day.weekday() + 1) % 7)
+def week_start_monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
 
 
 def _parse_day(value: str) -> date:
@@ -136,7 +136,7 @@ def shape_payload(
     tz = ZoneInfo(timezone_name)
     now = (now or datetime.now(tz)).astimezone(tz)
     today = now.date()
-    start = week_start_sunday(today)
+    start = week_start_monday(today)
     week_end = start + timedelta(days=days - 1)
     holiday_events = holidays or []
     grid_start = GRID_START_HOUR * 60
