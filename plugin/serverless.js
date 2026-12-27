@@ -121,8 +121,12 @@ function pack(events) {
   flush();
 }
 
-function redact(text) {
-  return String(text || "").replace(/ck_[A-Za-z0-9]+/g, "[redacted]");
+function parseJson(text) {
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error("Composio MCP returned an unreadable response");
+  }
 }
 
 function parseMcpBody(text, contentType) {
@@ -136,27 +140,22 @@ function parseMcpBody(text, contentType) {
         .filter((line) => line.startsWith("data:"))
         .map((line) => line.slice(5).trim())
         .join("");
-      if (data) messages.push(JSON.parse(data));
+      if (data) messages.push(parseJson(data));
     }
     return messages.length ? messages[messages.length - 1] : null;
   }
-  return JSON.parse(raw);
+  return parseJson(raw);
 }
 
 function rpcResult(message) {
   if (!message) throw new Error("Composio MCP returned an empty response");
-  if (message.error) {
-    throw new Error(`Composio MCP error: ${redact(message.error.message || "request failed")}`);
-  }
+  if (message.error) throw new Error("Composio MCP request failed");
   return message.result;
 }
 
 function toolPayload(result) {
   if (!result) throw new Error("Composio MCP tool returned no result");
-  if (result.isError) {
-    const text = (result.content || []).map((part) => part.text || "").join(" ");
-    throw new Error(`Composio MCP tool failed: ${redact(text) || "unknown error"}`);
-  }
+  if (result.isError) throw new Error("Composio MCP tool failed");
   if (result.structuredContent) return result.structuredContent;
   const text = (result.content || []).filter((part) => part.type === "text").map((part) => part.text).join("");
   if (!text) return result;
@@ -171,7 +170,7 @@ function eventItems(toolResult) {
   const root = toolResult && toolResult.data ? toolResult.data : toolResult;
   const response = root && root.response ? root.response : root;
   if (response && response.successful === false) {
-    throw new Error(`Calendar listing failed: ${redact(response.error || "unknown error")}`);
+    throw new Error("Calendar listing failed");
   }
   const data = response && response.data ? response.data : response;
   return {
@@ -265,7 +264,7 @@ async function executeListings(consumerKey, sessionId, jobs, fetchImpl) {
   const payload = toolPayload(rpcResult(called.message));
   const data = payload.data || payload;
   if (payload.successful === false) {
-    throw new Error(`Composio MCP execute failed: ${redact(payload.error || "unknown error")}`);
+    throw new Error("Composio MCP execute failed");
   }
   return data.results || [];
 }
@@ -437,5 +436,5 @@ async function run(input) {
 }
 
 if (typeof module !== "undefined") {
-  module.exports = { run, parseMcpBody, fetchWeek, shape, redact };
+  module.exports = { run, parseMcpBody, fetchWeek, shape };
 }

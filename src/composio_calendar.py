@@ -40,9 +40,15 @@ def _parse_mcp_body(raw: str, content_type: str) -> dict[str, Any] | None:
         for block in text.split("\n\n"):
             data = "".join(line[5:].strip() for line in block.splitlines() if line.startswith("data:"))
             if data:
-                last = json.loads(data)
+                try:
+                    last = json.loads(data)
+                except json.JSONDecodeError as exc:
+                    raise ComposioCalendarError("Composio MCP returned an unreadable response") from exc
         return last
-    parsed = json.loads(text)
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ComposioCalendarError("Composio MCP returned an unreadable response") from exc
     return parsed if isinstance(parsed, dict) else None
 
 
@@ -120,7 +126,10 @@ def execute_tool(tool_slug: str, arguments: dict[str, Any]) -> dict[str, Any]:
     payload: Any = result.get("structuredContent")
     if payload is None:
         texts = [part.get("text", "") for part in result.get("content") or [] if part.get("type") == "text"]
-        payload = json.loads("".join(texts) or "{}")
+        try:
+            payload = json.loads("".join(texts) or "{}")
+        except json.JSONDecodeError as exc:
+            raise ComposioCalendarError("Composio MCP tool returned non-JSON content") from exc
     data = payload.get("data", payload) if isinstance(payload, dict) else {}
     results = data.get("results") if isinstance(data, dict) else None
     first = results[0] if results else data
