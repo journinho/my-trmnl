@@ -72,7 +72,9 @@ def execute_tool(tool_slug: str, arguments: dict[str, Any]) -> dict[str, Any]:
 def _window(now: datetime, days: int, timezone_name: str) -> tuple[str, str]:
     tz = ZoneInfo(timezone_name)
     local_now = now.astimezone(tz)
-    start = local_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    today = local_now.date()
+    sunday = today - timedelta(days=(today.weekday() + 1) % 7)
+    start = datetime(sunday.year, sunday.month, sunday.day, tzinfo=tz)
     end = start + timedelta(days=days)
     return start.isoformat(), end.isoformat()
 

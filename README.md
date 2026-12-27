@@ -1,62 +1,53 @@
 # my-trmnl
 
-Private TRMNL calendar plugin for a TRMNL X. It reads Google Calendar through Composio and draws a seven-day week view. It does not use TRMNL's native calendar plugin.
+Private TRMNL calendar plugin. It draws a Sunday–Saturday week grid from Google Calendar through Composio. It does not use TRMNL's native calendar plugin.
 
-## What TRMNL expects
+TRMNL X lays plugins out at **1040×780** and scales that to the 1872×1404 panel. The original TRMNL is **800×480**.
 
-A private plugin can poll a public URL, receive a webhook, or use static JSON. This project uses **Polling**:
+## Install on the device
 
-1. TRMNL GETs a public HTTPS URL on each refresh (as often as every 15 minutes).
-2. The response must be JSON under 100 KB. Root keys become Liquid variables.
-3. Markup is Liquid in the Full layout tab. TRMNL wraps it in the screen/view chrome.
+You need a TRMNL account with the Developer add-on, or a BYOD license.
 
-Screen sizes:
+1. Open [TRMNL](https://trmnl.com) → **Plugins** → **Private Plugin**.
+2. Name it `Calendar`.
+3. Set **Strategy** to **Webhook**. Save.
+4. Copy the **Webhook URL** from the plugin settings. That URL is the sync target. Do not paste it into chat.
+5. Click **Edit Markup**.
+   - **Shared** tab: paste `plugin/shared.liquid`
+   - **Full** tab: paste `plugin/full.liquid`
+6. Save, then add the plugin to the device playlist.
 
-- **TRMNL X:** panel 1872×1404, 16 greys. Plugins lay out at **1040×780** and scale 1.8×. Landscape is the default.
-- **TRMNL OG:** **800×480**. The same markup stacks the seven days as rows on that smaller layout.
+The first screen stays empty until a sync push arrives.
 
-TRMNL refuses polling URLs on private addresses such as `192.168.x.x` or `127.0.0.1`. The JSON endpoint has to be on the public internet.
+## Keep it in sync
+
+The calendar stays current by pushing a fresh week to that webhook. TRMNL then redraws the device on its next check-in. A push can land about every 15 minutes.
+
+This repo includes a GitHub Action, `.github/workflows/sync-calendar.yml`, that runs every 30 minutes and on **Run workflow**.
+
+In the GitHub repo: **Settings → Secrets and variables → Actions**, add:
+
+| Secret | What to put there |
+| --- | --- |
+| `TRMNL_WEBHOOK_URL` | The webhook URL from the private plugin |
+| `COMPOSIO_API_KEY` | A Composio project API key from the Composio dashboard |
+| `COMPOSIO_CONNECTED_ACCOUNT_ID` | Optional. Use this if Composio needs the connected Google Calendar account id |
+
+Do not paste those values into chat or commit them.
+
+Then open **Actions → Sync TRMNL calendar → Run workflow**. After it succeeds, click **Force refresh** on the plugin and confirm the week grid.
+
+Scheduled runs start after this workflow is on the default branch.
+
+Composio is already connected to Google Calendar for this account. The Action uses that connection through the Composio API. It never asks for a Google password or token.
 
 ## Local preview
 
 ```bash
 python3 -m pip install python-liquid
-python3 src/build_preview.py --device x
+python3 src/build_preview.py --snapshot preview/live-events.json --device x
 python3 -m http.server 8000 --directory preview/out
 ```
-
-Open `http://127.0.0.1:8000`. The sample fixture uses invented events. To preview a real snapshot, pass `--snapshot path/to/events.json`.
-
-## Live data through Composio
-
-The fetch code calls Composio tool `GOOGLECALENDAR_EVENTS_LIST` on the already connected Google Calendar account. It never asks for a Google token.
-
-On the machine that will answer TRMNL, set:
-
-- `COMPOSIO_API_KEY` — Composio project API key
-- `COMPOSIO_USER_ID` and/or `COMPOSIO_CONNECTED_ACCOUNT_ID` — so Composio uses the connected calendar
-- optional `TRMNL_POLL_TOKEN` — shared secret TRMNL sends as `Authorization: Bearer …`
-
-Then:
-
-```bash
-python3 src/server.py
-```
-
-`GET /calendar.json` returns the Liquid payload. `GET /` is the local preview.
-
-## TRMNL plugin settings
-
-These steps stay with the device owner. This repo does not create the TRMNL plugin or host the URL.
-
-1. Host `src/server.py` on a public HTTPS URL. A free host is enough; do not put the Composio key in the plugin markup.
-2. In TRMNL: Plugins → Private Plugin. Strategy: **Polling**. Polling verb: **GET**.
-3. Polling URL: `https://YOUR-HOST/calendar.json`
-4. If you set `TRMNL_POLL_TOKEN`, add header: `Authorization: Bearer YOUR-TOKEN`
-5. Paste `plugin/full.liquid` into the Full markup tab and `plugin/shared.liquid` into Shared.
-6. Force refresh, then add the plugin to the device playlist.
-
-Webhook is the fallback if you cannot host a public URL: a scheduled job would fetch Composio and POST `{"merge_variables": ...}` to the plugin webhook URL. Polling is the better fit here because the calendar changes through the day.
 
 ## Tests
 
