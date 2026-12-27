@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-COMPOSIO_EXECUTE_URL = "https://backend.composio.dev/api/v3/tools/execute/{tool_slug}"
+COMPOSIO_MCP_URL = "https://connect.composio.dev/mcp"
 DEFAULT_TIMEZONE = "Europe/Brussels"
 DEFAULT_DAYS = 7
 PRIMARY_CALENDAR = "primary"
@@ -22,51 +22,113 @@ class ComposioCalendarError(RuntimeError):
 
 
 def _require_api_key() -> str:
-    key = os.environ.get("COMPOSIO_API_KEY", "").strip()
+    key = os.environ.get("COMPOSIO_CONSUMER_KEY", "").strip() or os.environ.get("COMPOSIO_API_KEY", "").strip()
     if not key:
         raise ComposioCalendarError(
-            "COMPOSIO_API_KEY is not set. Create a Composio project API key and "
-            "export it on the host that serves the polling URL. Do not paste it into chat."
+            "COMPOSIO_CONSUMER_KEY is not set. Use the Composio For You consumer key. "
+            "Do not paste it into chat."
         )
     return key
 
 
-def execute_tool(tool_slug: str, arguments: dict[str, Any]) -> dict[str, Any]:
-    """Call a Composio tool with the already-connected Google Calendar account."""
-    body: dict[str, Any] = {"arguments": arguments}
-    user_id = os.environ.get("COMPOSIO_USER_ID", "").strip()
-    connected_account_id = os.environ.get("COMPOSIO_CONNECTED_ACCOUNT_ID", "").strip()
-    if connected_account_id:
-        body["connected_account_id"] = connected_account_id
-    if user_id:
-        body["user_id"] = user_id
+def _parse_mcp_body(raw: str, content_type: str) -> dict[str, Any] | None:
+    text = raw.strip()
+    if not text:
+        return None
+    if "text/event-stream" in content_type or text.startswith("event:") or text.startswith("data:"):
+        last = None
+        for block in text.split("\n\n"):
+            data = "".join(line[5:].strip() for line in block.splitlines() if line.startswith("data:"))
+            if data:
+                last = json.loads(data)
+        return last
+    parsed = json.loads(text)
+    return parsed if isinstance(parsed, dict) else None
 
+
+def _mcp_post(consumer_key: str, payload: dict[str, Any], session_id: str | None) -> tuple[dict[str, Any] | None, str | None]:
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "x-consumer-api-key": consumer_key,
+    }
+    if session_id:
+        headers["Mcp-Session-Id"] = session_id
     request = urllib.request.Request(
-        COMPOSIO_EXECUTE_URL.format(tool_slug=tool_slug),
-        data=json.dumps(body).encode("utf-8"),
-        headers={
-            "Content-Type": "application/json",
-            "x-api-key": _require_api_key(),
-        },
+        COMPOSIO_MCP_URL,
+        data=json.dumps(payload).encode("utf-8"),
+        headers=headers,
         method="POST",
     )
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
-            payload = json.loads(response.read().decode("utf-8"))
+            raw = response.read().decode("utf-8")
+            content_type = response.headers.get("Content-Type", "")
+            next_session = response.headers.get("Mcp-Session-Id") or session_id
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise ComposioCalendarError(f"Composio {tool_slug} failed ({exc.code}): {detail}") from exc
+        raise ComposioCalendarError(f"Composio MCP HTTP {exc.code}") from exc
     except urllib.error.URLError as exc:
-        raise ComposioCalendarError(f"Composio {tool_slug} request failed: {exc}") from exc
+        raise ComposioCalendarError("Composio MCP request failed") from exc
+    return _parse_mcp_body(raw, content_type), next_session
 
-    if not payload.get("successful", True) and payload.get("error"):
-        raise ComposioCalendarError(f"Composio {tool_slug} error: {payload['error']}")
-    data = payload.get("data", payload)
-    if isinstance(data, dict) and "data" in data and isinstance(data["data"], dict):
-        data = data["data"]
-    if not isinstance(data, dict):
-        raise ComposioCalendarError(f"Composio {tool_slug} returned an unexpected payload")
-    return data
+
+def execute_tool(tool_slug: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """List calendar events through Composio Connect MCP."""
+    if tool_slug != "GOOGLECALENDAR_EVENTS_LIST":
+        raise ComposioCalendarError("Only Google Calendar event listings are requested")
+    consumer_key = _require_api_key()
+    init, session_id = _mcp_post(
+        consumer_key,
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": {"name": "trmnl-calendar", "version": "1.0.0"},
+            },
+        },
+        None,
+    )
+    if not init or init.get("error"):
+        raise ComposioCalendarError("Composio MCP initialize failed")
+    _mcp_post(consumer_key, {"jsonrpc": "2.0", "method": "notifications/initialized"}, session_id)
+    message, _ = _mcp_post(
+        consumer_key,
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "COMPOSIO_MULTI_EXECUTE_TOOL",
+                "arguments": {
+                    "tools": [{"tool_slug": tool_slug, "arguments": arguments}],
+                    "sync_response_to_workbench": False,
+                    "thought": "List Google Calendar events.",
+                    "current_step": "FETCHING_EVENTS",
+                },
+            },
+        },
+        session_id,
+    )
+    if not message or message.get("error"):
+        raise ComposioCalendarError("Composio MCP tool call failed")
+    result = message.get("result") or {}
+    if result.get("isError"):
+        raise ComposioCalendarError("Composio MCP tool returned an error")
+    payload: Any = result.get("structuredContent")
+    if payload is None:
+        texts = [part.get("text", "") for part in result.get("content") or [] if part.get("type") == "text"]
+        payload = json.loads("".join(texts) or "{}")
+    data = payload.get("data", payload) if isinstance(payload, dict) else {}
+    results = data.get("results") if isinstance(data, dict) else None
+    first = results[0] if results else data
+    response = first.get("response", first) if isinstance(first, dict) else {}
+    inner = response.get("data", response) if isinstance(response, dict) else {}
+    if not isinstance(inner, dict):
+        raise ComposioCalendarError("Composio MCP returned an unexpected payload")
+    return inner
 
 
 def _window(now: datetime, days: int, timezone_name: str) -> tuple[str, str]:

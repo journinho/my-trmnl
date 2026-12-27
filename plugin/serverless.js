@@ -1,5 +1,9 @@
-// TRMNL Serverless (Node). Runs on every plugin refresh and returns the week grid.
-// The Composio key comes from the plugin form field, never from markup.
+// TRMNL Serverless (Node 20). Runs on every plugin refresh and returns the week grid.
+// The Composio For You consumer key comes from the plugin form field, never from markup.
+// Calendar reads go through Composio Connect MCP, not the Platform tools-execute API.
+
+const MCP_URL = "https://connect.composio.dev/mcp";
+const MCP_PROTOCOL = "2025-03-26";
 
 const TZ = "Europe/Brussels";
 const GRID_START = 8 * 60;
@@ -117,32 +121,177 @@ function pack(events) {
   flush();
 }
 
-async function composioList(apiKey, calendarId, timeMin, timeMax, accountId, userId) {
-  const body = {
-    arguments: {
-      calendarId,
-      timeMin,
-      timeMax,
-      timeZone: TZ,
-      singleEvents: true,
-      orderBy: "startTime",
-      maxResults: 250,
-      fields: "items(status,summary,start,end,eventType,attendees),nextPageToken",
-    },
-  };
-  if (accountId) body.connected_account_id = accountId;
-  if (userId) body.user_id = userId;
-  const response = await fetch("https://backend.composio.dev/api/v3/tools/execute/GOOGLECALENDAR_EVENTS_LIST", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-api-key": apiKey },
-    body: JSON.stringify(body),
-  });
-  const payload = await response.json();
-  if (!response.ok || payload.successful === false) {
-    throw new Error(`Composio calendar fetch failed (${response.status})`);
+function redact(text) {
+  return String(text || "").replace(/ck_[A-Za-z0-9]+/g, "[redacted]");
+}
+
+function parseMcpBody(text, contentType) {
+  const raw = String(text || "").trim();
+  if (!raw) return null;
+  if ((contentType || "").includes("text/event-stream") || raw.startsWith("event:") || raw.startsWith("data:")) {
+    const messages = [];
+    for (const block of raw.split(/\n\n/)) {
+      const data = block
+        .split(/\n/)
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trim())
+        .join("");
+      if (data) messages.push(JSON.parse(data));
+    }
+    return messages.length ? messages[messages.length - 1] : null;
   }
-  const data = payload.data && payload.data.items ? payload.data : payload.data && payload.data.data ? payload.data.data : payload;
-  return data.items || [];
+  return JSON.parse(raw);
+}
+
+function rpcResult(message) {
+  if (!message) throw new Error("Composio MCP returned an empty response");
+  if (message.error) {
+    throw new Error(`Composio MCP error: ${redact(message.error.message || "request failed")}`);
+  }
+  return message.result;
+}
+
+function toolPayload(result) {
+  if (!result) throw new Error("Composio MCP tool returned no result");
+  if (result.isError) {
+    const text = (result.content || []).map((part) => part.text || "").join(" ");
+    throw new Error(`Composio MCP tool failed: ${redact(text) || "unknown error"}`);
+  }
+  if (result.structuredContent) return result.structuredContent;
+  const text = (result.content || []).filter((part) => part.type === "text").map((part) => part.text).join("");
+  if (!text) return result;
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    throw new Error("Composio MCP tool returned non-JSON content");
+  }
+}
+
+function eventItems(toolResult) {
+  const root = toolResult && toolResult.data ? toolResult.data : toolResult;
+  const response = root && root.response ? root.response : root;
+  if (response && response.successful === false) {
+    throw new Error(`Calendar listing failed: ${redact(response.error || "unknown error")}`);
+  }
+  const data = response && response.data ? response.data : response;
+  return {
+    items: (data && data.items) || [],
+    nextPageToken: data && data.nextPageToken,
+  };
+}
+
+async function mcpRequest(consumerKey, sessionId, payload, fetchImpl) {
+  const headers = {
+    "Content-Type": "application/json",
+    Accept: "application/json, text/event-stream",
+    "x-consumer-api-key": consumerKey,
+  };
+  if (sessionId) headers["Mcp-Session-Id"] = sessionId;
+  const response = await fetchImpl(MCP_URL, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  const text = await response.text();
+  if (!response.ok && response.status !== 202) {
+    throw new Error(`Composio MCP HTTP ${response.status}`);
+  }
+  const nextSession = response.headers && response.headers.get ? response.headers.get("mcp-session-id") : null;
+  const contentType = response.headers && response.headers.get ? response.headers.get("content-type") : "";
+  return { message: text ? parseMcpBody(text, contentType) : null, sessionId: nextSession || sessionId };
+}
+
+async function openMcpSession(consumerKey, fetchImpl) {
+  const initialized = await mcpRequest(
+    consumerKey,
+    null,
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: MCP_PROTOCOL,
+        capabilities: {},
+        clientInfo: { name: "trmnl-calendar", version: "1.0.0" },
+      },
+    },
+    fetchImpl,
+  );
+  rpcResult(initialized.message);
+  await mcpRequest(
+    consumerKey,
+    initialized.sessionId,
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    fetchImpl,
+  );
+  return initialized.sessionId;
+}
+
+function listArgs(calendarId, timeMin, timeMax, pageToken) {
+  const args = {
+    calendarId,
+    timeMin,
+    timeMax,
+    timeZone: TZ,
+    singleEvents: true,
+    orderBy: "startTime",
+    maxResults: 100,
+    fields: "items(status,summary,start,end,eventType,attendees),nextPageToken",
+  };
+  if (pageToken) args.pageToken = pageToken;
+  return args;
+}
+
+async function executeListings(consumerKey, sessionId, jobs, fetchImpl) {
+  const called = await mcpRequest(
+    consumerKey,
+    sessionId,
+    {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: {
+        name: "COMPOSIO_MULTI_EXECUTE_TOOL",
+        arguments: {
+          tools: jobs.map((job) => ({ tool_slug: "GOOGLECALENDAR_EVENTS_LIST", arguments: job.args })),
+          sync_response_to_workbench: false,
+          thought: "List this week's Google Calendar events.",
+          current_step: "FETCHING_EVENTS",
+        },
+      },
+    },
+    fetchImpl,
+  );
+  const payload = toolPayload(rpcResult(called.message));
+  const data = payload.data || payload;
+  if (payload.successful === false) {
+    throw new Error(`Composio MCP execute failed: ${redact(payload.error || "unknown error")}`);
+  }
+  return data.results || [];
+}
+
+async function fetchWeek(consumerKey, timeMin, timeMax, fetchImpl) {
+  const sessionId = await openMcpSession(consumerKey, fetchImpl);
+  const jobs = [
+    { calendarId: "primary", args: listArgs("primary", timeMin, timeMax) },
+    { calendarId: "holiday", args: listArgs("en.be#holiday@group.v.calendar.google.com", timeMin, timeMax) },
+  ];
+  const results = await executeListings(consumerKey, sessionId, jobs, fetchImpl);
+  const primary = results[0];
+  if (!primary || primary.error || (primary.response && primary.response.successful === false)) {
+    throw new Error("Primary calendar listing failed");
+  }
+  const events = eventItems(primary).items;
+  let holidays = [];
+  const holiday = results[1];
+  if (holiday && !holiday.error && !(holiday.response && holiday.response.successful === false)) {
+    try {
+      holidays = eventItems(holiday).items;
+    } catch (err) {
+      holidays = [];
+    }
+  }
+  return { events, holidays };
 }
 
 function shape(events, holidays, now) {
@@ -262,8 +411,8 @@ function shape(events, holidays, now) {
 }
 
 async function run(input) {
-  const apiKey = field(input, "composio_api_key");
-  if (!apiKey) {
+  const consumerKey = field(input, "composio_consumer_key") || field(input, "composio_api_key");
+  if (!consumerKey) {
     return {
       timezone: TZ,
       heading: "Calendar",
@@ -282,11 +431,11 @@ async function run(input) {
   const nextMonday = addDays(monday, 7);
   const timeMin = brusselsMidnightStamp(monday);
   const timeMax = brusselsMidnightStamp(nextMonday);
-  const accountId = field(input, "composio_connected_account_id");
-  const userId = field(input, "composio_user_id");
-  const [events, holidays] = await Promise.all([
-    composioList(apiKey, "primary", timeMin, timeMax, accountId, userId),
-    composioList(apiKey, "en.be#holiday@group.v.calendar.google.com", timeMin, timeMax, accountId, userId).catch(() => []),
-  ]);
-  return shape(events, holidays, now);
+  const fetchImpl = (input && input.fetch) || fetch;
+  const week = await fetchWeek(consumerKey, timeMin, timeMax, fetchImpl);
+  return shape(week.events, week.holidays, now);
+}
+
+if (typeof module !== "undefined") {
+  module.exports = { run, parseMcpBody, fetchWeek, shape, redact };
 }

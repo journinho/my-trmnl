@@ -14,7 +14,7 @@ You need a TRMNL account with the Developer add-on, or a BYOD license.
 4. Polling URL: `https://trmnl.com/custom_plugin_example_data.json`  
    That URL is only a placeholder so TRMNL has something to poll. The Serverless script replaces the response with the real week.
 5. Paste the YAML from `plugin/settings.yml` into **Form Fields**. Save.
-6. Open the plugin settings and enter the Composio project API key in **Composio API key**. Do not paste that key into chat.
+6. Open the plugin settings and enter the Composio For You consumer key in **Composio For You consumer key**. Do not paste that key into chat.
 7. Click **Edit Markup**.
    - **Shared**: paste `plugin/shared.liquid`
    - **Full**: paste `plugin/full.liquid`
@@ -23,9 +23,9 @@ You need a TRMNL account with the Developer add-on, or a BYOD license.
 
 ## Keep it in sync
 
-TRMNL refreshes the plugin on its own schedule, as often as every 15 minutes. On each refresh the Serverless script asks Composio for this Monday–Sunday week and redraws the screen. No GitHub Action, webhook pusher, or separate server is required.
+TRMNL refreshes the plugin on its own schedule, as often as every 15 minutes. On each refresh the Serverless script opens a Composio Connect MCP session at `https://connect.composio.dev/mcp` and lists this Monday–Sunday week from the already connected Google Calendar, plus the holiday calendar when that listing succeeds.
 
-Composio is already connected to Google Calendar for this account. The script uses that connection. It never asks for a Google password.
+The script sends the consumer key only as the `x-consumer-api-key` header. It does not call the Platform `tools/execute` API.
 
 If the screen says **Add Composio key**, the form field is empty. If the refresh fails, turn on Debug Logs on the plugin settings page.
 
@@ -41,4 +41,5 @@ python3 -m http.server 8000 --directory preview/out
 
 ```bash
 python3 -m unittest tests/test_transform.py
+node tests/test_serverless_mcp.js
 ```
